@@ -28,11 +28,9 @@ import (
 	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/pkg/errors"
 	"github.com/rossigee/provider-matrix/apis/roomalias/v1beta1"
-	apisv1beta1 "github.com/rossigee/provider-matrix/apis/v1beta1"
 	"github.com/rossigee/provider-matrix/internal/clients"
 	"github.com/rossigee/provider-matrix/internal/features"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -40,7 +38,6 @@ import (
 const (
 	errNotRoomAlias    = "managed resource is not a RoomAlias custom resource"
 	errTrackPCUsage    = "cannot track ProviderConfig usage"
-	errGetPC           = "cannot get ProviderConfig"
 	errGetCreds        = "cannot get credentials"
 	errNewClient       = "cannot create new Matrix client"
 	errCreateRoomAlias = "cannot create Matrix room alias"
@@ -104,9 +101,8 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (managed.E
 		return nil, errors.Wrap(err, errTrackPCUsage)
 	}
 
-	pc := &apisv1beta1.ProviderConfig{}
-	if err := c.kube.Get(ctx, types.NamespacedName{Name: cr.GetProviderConfigReference().Name}, pc); err != nil {
-		return nil, errors.Wrap(err, errGetPC)
+	if cr.GetProviderConfigReference() == nil {
+		return nil, errors.New("no providerConfig specified")
 	}
 
 	config, err := clients.GetConfig(ctx, c.kube, mg)

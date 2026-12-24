@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.6] - 2026-12-25
+
+### Fixed
+- `passwordSecretRef` on User is resolved from the referenced Secret. The field was in the API but ignored, so users created without the intended password.
+- Namespaced ProviderConfig lookup uses the managed resource's namespace. Controllers previously fetched ProviderConfig by name only, which fails for namespaced v2 ProviderConfigs.
+- ProviderConfig lookup uses `TypedProviderConfigReferencer` so namespaced v2 managed resources (User, Room, RoomAlias, PowerLevel) resolve a ProviderConfig instead of failing with "does not support provider config references".
+- ProviderConfig status updates re-fetch the object with namespace as well as name.
+
+### Changed
+- Built with Go 1.27.5 (previously 1.27.4).
+- Go module dependencies refreshed. `crossplane-runtime/v2` remains on the rossigee fork `v2.5.0-dev-5` pin. `k8s.io/{api,apimachinery,client-go}` stay on v0.37.3 because controller-runtime v0.25.3 uses structured-merge-diff/v6 and does not compile against Kubernetes 0.38.
+
 ## [0.6.4] - 2026-11-12
 
 ### Changed

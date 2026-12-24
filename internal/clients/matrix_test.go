@@ -19,6 +19,8 @@ package clients
 import (
 	"testing"
 
+	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	userv1beta1 "github.com/rossigee/provider-matrix/apis/user/v1beta1"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -208,5 +210,28 @@ func TestIsNotFound(t *testing.T) {
 			got := IsNotFound(tt.err)
 			assert.Equal(t, tt.want, got)
 		})
+	}
+}
+
+func TestProviderConfigKeyUsesResourceNamespace(t *testing.T) {
+	cr := &userv1beta1.User{}
+	cr.SetName("alice")
+	cr.SetNamespace("tenant-a")
+	cr.SetProviderConfigReference(&xpv1.ProviderConfigReference{Name: "homeserver"})
+
+	key, err := providerConfigKey(cr)
+	if err != nil {
+		t.Fatalf("providerConfigKey() unexpected error: %v", err)
+	}
+	if key.Name != "homeserver" || key.Namespace != "tenant-a" {
+		t.Errorf("providerConfigKey() = %s/%s, want tenant-a/homeserver", key.Namespace, key.Name)
+	}
+}
+
+func TestProviderConfigKeyRequiresReference(t *testing.T) {
+	cr := &userv1beta1.User{}
+	cr.SetNamespace("tenant-a")
+	if _, err := providerConfigKey(cr); err == nil {
+		t.Fatal("providerConfigKey() error = nil, want missing providerConfig")
 	}
 }

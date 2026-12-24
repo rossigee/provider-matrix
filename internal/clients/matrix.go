@@ -139,26 +139,52 @@ func NewClient(config *Config) (Client, error) {
 
 // GetConfig extracts the configuration from the provider config
 func GetConfig(ctx context.Context, c client.Client, mg resource.Managed) (*Config, error) {
-	if pcr, ok := mg.(resource.ProviderConfigReferencer); ok {
-		switch {
-		case pcr.GetProviderConfigReference() != nil:
-			return UseProviderConfig(ctx, c, mg)
-		default:
-			return nil, errors.New("no credentials specified")
-		}
+	if _, err := providerConfigKey(mg); err != nil {
+		return nil, err
 	}
-	return nil, errors.New("managed resource does not support provider config references")
+	return UseProviderConfig(ctx, c, mg)
+}
+
+// providerConfigKey returns the namespaced name of the ProviderConfig referenced
+// by mg. ProviderConfig is namespaced, so the lookup uses the managed resource's
+// own namespace. A missing namespace (cluster-scoped callers) looks up cluster-wide.
+//
+// Namespaced v2 managed resources implement TypedProviderConfigReferencer
+// (*ProviderConfigReference), not the legacy ProviderConfigReferencer (*Reference).
+func providerConfigKey(mg resource.Managed) (types.NamespacedName, error) {
+	var name string
+	switch pcr := mg.(type) {
+	case resource.TypedProviderConfigReferencer:
+		ref := pcr.GetProviderConfigReference()
+		if ref == nil || ref.Name == "" {
+			return types.NamespacedName{}, errors.New("no providerConfig specified")
+		}
+		name = ref.Name
+	case resource.ProviderConfigReferencer:
+		ref := pcr.GetProviderConfigReference()
+		if ref == nil || ref.Name == "" {
+			return types.NamespacedName{}, errors.New("no providerConfig specified")
+		}
+		name = ref.Name
+	default:
+		return types.NamespacedName{}, errors.New("managed resource does not support provider config references")
+	}
+	ns := ""
+	if obj, ok := mg.(client.Object); ok {
+		ns = obj.GetNamespace()
+	}
+	return types.NamespacedName{Name: name, Namespace: ns}, nil
 }
 
 // UseProviderConfig extracts configuration from a ProviderConfig
 func UseProviderConfig(ctx context.Context, c client.Client, mg resource.Managed) (*Config, error) {
-	pcr, ok := mg.(resource.ProviderConfigReferencer)
-	if !ok {
-		return nil, errors.New("managed resource does not support provider config references")
+	key, err := providerConfigKey(mg)
+	if err != nil {
+		return nil, err
 	}
 
 	pc := &v1beta1.ProviderConfig{}
-	if err := c.Get(ctx, types.NamespacedName{Name: pcr.GetProviderConfigReference().Name}, pc); err != nil {
+	if err := c.Get(ctx, key, pc); err != nil {
 		return nil, errors.Wrap(err, "cannot get referenced ProviderConfig")
 	}
 
