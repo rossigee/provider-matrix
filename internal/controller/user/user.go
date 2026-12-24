@@ -27,11 +27,10 @@ import (
 	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/pkg/errors"
 	"github.com/rossigee/provider-matrix/apis/user/v1beta1"
-	apisv1beta1 "github.com/rossigee/provider-matrix/apis/v1beta1"
 	"github.com/rossigee/provider-matrix/internal/clients"
 	"github.com/rossigee/provider-matrix/internal/features"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -39,7 +38,6 @@ import (
 const (
 	errNotUser        = "managed resource is not a User custom resource"
 	errTrackPCUsage   = "cannot track ProviderConfig usage"
-	errGetPC          = "cannot get ProviderConfig"
 	errGetCreds       = "cannot get credentials"
 	errNewClient      = "cannot create new Matrix client"
 	errCreateUser     = "cannot create Matrix user"
@@ -104,9 +102,8 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (managed.E
 		return nil, errors.Wrap(err, errTrackPCUsage)
 	}
 
-	pc := &apisv1beta1.ProviderConfig{}
-	if err := c.kube.Get(ctx, types.NamespacedName{Name: cr.GetProviderConfigReference().Name}, pc); err != nil {
-		return nil, errors.Wrap(err, errGetPC)
+	if cr.GetProviderConfigReference() == nil {
+		return nil, errors.New("no providerConfig specified")
 	}
 
 	config, err := clients.GetConfig(ctx, c.kube, mg)
@@ -119,13 +116,14 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (managed.E
 		return nil, errors.Wrap(err, errNewClient)
 	}
 
-	return &external{service: service}, nil
+	return &external{service: service, kube: c.kube}, nil
 }
 
 // An ExternalClient observes, then either creates, updates, or deletes an
 // external resource to ensure it reflects the managed resource's desired state.
 type external struct {
 	service clients.Client
+	kube    client.Client
 }
 
 func (c *external) Observe(ctx context.Context, mg resource.Managed) (managed.ExternalObservation, error) {
@@ -166,7 +164,10 @@ func (c *external) Create(ctx context.Context, mg resource.Managed) (managed.Ext
 		return managed.ExternalCreation{}, errors.New(errNotUser)
 	}
 
-	userSpec := generateUserSpec(cr)
+	userSpec, err := generateUserSpec(ctx, c.kube, cr)
+	if err != nil {
+		return managed.ExternalCreation{}, err
+	}
 	user, err := c.service.CreateUser(ctx, userSpec)
 	if err != nil {
 		return managed.ExternalCreation{}, errors.Wrap(err, errCreateUser)
@@ -184,8 +185,11 @@ func (c *external) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 	}
 
 	userID := meta.GetExternalName(cr)
-	userSpec := generateUserSpec(cr)
-	_, err := c.service.UpdateUser(ctx, userID, userSpec)
+	userSpec, err := generateUserSpec(ctx, c.kube, cr)
+	if err != nil {
+		return managed.ExternalUpdate{}, err
+	}
+	_, err = c.service.UpdateUser(ctx, userID, userSpec)
 	if err != nil {
 		return managed.ExternalUpdate{}, errors.Wrap(err, errUpdateUser)
 	}
@@ -214,7 +218,7 @@ func (c *external) Disconnect(ctx context.Context) error {
 
 // Helper functions
 
-func generateUserSpec(cr *v1beta1.User) *clients.UserSpec {
+func generateUserSpec(ctx context.Context, kube client.Client, cr *v1beta1.User) (*clients.UserSpec, error) {
 	spec := &clients.UserSpec{}
 
 	if cr.Spec.ForProvider.UserID != nil {
@@ -225,6 +229,29 @@ func generateUserSpec(cr *v1beta1.User) *clients.UserSpec {
 	}
 	if cr.Spec.ForProvider.Password != nil {
 		spec.Password = *cr.Spec.ForProvider.Password
+	}
+	if cr.Spec.ForProvider.PasswordSecretRef != nil {
+		if kube == nil {
+			return nil, errors.New("cannot resolve passwordSecretRef without a Kubernetes client")
+		}
+		ref := cr.Spec.ForProvider.PasswordSecretRef
+		ns := cr.GetNamespace()
+		if ref.Namespace != "" {
+			ns = ref.Namespace
+		}
+		var secret corev1.Secret
+		if err := kube.Get(ctx, client.ObjectKey{Namespace: ns, Name: ref.Name}, &secret); err != nil {
+			return nil, errors.Wrap(err, "cannot get password secret")
+		}
+		key := ref.Key
+		if key == "" {
+			key = "password"
+		}
+		val, ok := secret.Data[key]
+		if !ok {
+			return nil, errors.Errorf("password secret %s/%s is missing key %q", ns, ref.Name, key)
+		}
+		spec.Password = string(val)
 	}
 	if cr.Spec.ForProvider.DisplayName != nil {
 		spec.DisplayName = *cr.Spec.ForProvider.DisplayName
@@ -259,7 +286,7 @@ func generateUserSpec(cr *v1beta1.User) *clients.UserSpec {
 		spec.ExpireTime = &cr.Spec.ForProvider.ExpireTime.Time
 	}
 
-	return spec
+	return spec, nil
 }
 
 func generateUserObservation(user *clients.User) v1beta1.UserObservation {

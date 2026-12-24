@@ -9,7 +9,7 @@
 
 ## Container Registry
 
-- **Primary**: `ghcr.io/rossigee/provider-matrix:v0.6.3`
+- **Primary**: `ghcr.io/rossigee/provider-matrix:v0.6.6`
 
 ## Overview
 
